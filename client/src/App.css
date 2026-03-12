@@ -381,6 +381,20 @@ body {
   background: #475569;
 }
 
+.mme-btn--fitview {
+  padding: 0.5rem 1.1rem;
+  background: transparent;
+  color: #94a3b8;
+  border: 1px solid #334155;
+  white-space: nowrap;
+}
+
+.mme-btn--fitview:hover {
+  background: #1e293b;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
 .mme-btn--code {
   padding: 0.5rem 1.4rem;
   background: #10b981;
@@ -433,7 +447,8 @@ body {
 }
 
 .mme-canvas {
-  height: 520px;
+  height: calc(100vh - 320px);
+  min-height: 560px;
   border-radius: 12px;
   border: 1px solid #334155;
   overflow: hidden;

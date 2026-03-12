@@ -98,7 +98,7 @@ function Flow({ plan, onPlanChange }) {
     const { nodes: n, edges: e } = treeToFlow(plan);
     setNodes(n);
     setEdges(e);
-  }, [plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plan]); // eslint-disable-line
 
   // When the user connects nodes manually
   const onConnect = useCallback(

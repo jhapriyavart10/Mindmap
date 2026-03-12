@@ -29,6 +29,7 @@ import {
   addEdge,
   useNodesState,
   useEdgesState,
+  useReactFlow,
   Handle,
   Position,
 } from "@xyflow/react";
@@ -62,43 +63,62 @@ function fileIcon(path) {
 //   Root  → { project: string, children: Node[] }
 //   Node  → { name: string,    children: Node[] }
 //
-// Layout: horizontal tree.  x = depth × X_GAP,  y = leafIndex × Y_GAP
+// Layout: 2-pass algorithm
+//   Pass 1 – annotate every node with the leaf-count of its subtree (_span)
+//   Pass 2 – assign x = depth × X_GAP, y = centre of the subtree's row band
+// This ensures every parent sits vertically centred over its children.
 // ─────────────────────────────────────────────────────────────────────────────
-const X_GAP = 240;
-const Y_GAP = 80;
+const X_GAP = 260;   // horizontal space per depth level
+const Y_GAP = 90;    // vertical space per leaf row
 
-export function treeToFlow(node, parentId = null, depth = 0, yIdx = { v: 0 }) {
+/** Pass 1: annotate each node with its subtree leaf-span */
+function annotateSpan(node) {
+  const children = (node.children ?? []).map(annotateSpan);
+  const span = children.length === 0
+    ? 1
+    : children.reduce((s, c) => s + c._span, 0);
+  return { ...node, children, _span: span };
+}
+
+/** Pass 2: assign pixel positions recursively */
+function buildFlow(node, depth, yStart, nodesAcc, edgesAcc, parentId) {
   const id = uid();
   const label = node.project ?? node.name ?? "Untitled";
+  // Centre this node over its subtree band
+  const y = yStart + ((node._span - 1) * Y_GAP) / 2;
 
-  const rfNode = {
+  nodesAcc.push({
     id,
-    type: "editableNode",          // custom node type
-    position: { x: depth * X_GAP, y: yIdx.v * Y_GAP },
+    type: "editableNode",
+    position: { x: depth * X_GAP, y },
     data: { label, isRoot: depth === 0 },
-  };
-
-  yIdx.v += 1;
-
-  const nodes = [rfNode];
-  const edges = [];
+  });
 
   if (parentId) {
-    edges.push({
+    edgesAcc.push({
       id: `e_${parentId}_${id}`,
       source: parentId,
       target: id,
+      type: "smoothstep",
       style: { stroke: "#6366f1", strokeWidth: 2 },
-      animated: false,
     });
   }
 
+  let childY = yStart;
   for (const child of node.children ?? []) {
-    const sub = treeToFlow(child, id, depth + 1, yIdx);
-    nodes.push(...sub.nodes);
-    edges.push(...sub.edges);
+    buildFlow(child, depth + 1, childY, nodesAcc, edgesAcc, id);
+    childY += child._span * Y_GAP;
   }
 
+  return id;
+}
+
+export function treeToFlow(node) {
+  _counter = 0; // reset so IDs are deterministic each call
+  const annotated = annotateSpan(node);
+  const nodes = [];
+  const edges = [];
+  buildFlow(annotated, 0, 0, nodes, edges, null);
   return { nodes, edges };
 }
 
@@ -221,12 +241,15 @@ const NODE_TYPES = { editableNode: EditableNode };
 function MindMapFlow({ initialNodes, initialEdges, onPlanSync, onGenerateCode, loadingCode }) {
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const { fitView } = useReactFlow();
 
-  // Re-initialise when a new plan is loaded
+  // Re-initialise when a new plan is loaded, then fit the whole tree in view
   useEffect(() => {
     setNodes(initialNodes);
     setEdges(initialEdges);
-  }, [initialNodes, initialEdges]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Small delay lets React Flow measure node sizes before fitting
+    setTimeout(() => fitView({ padding: 0.15, duration: 400 }), 50);
+  }, [initialNodes, initialEdges]); // eslint-disable-line
 
   // Manual connection between nodes
   const onConnect = useCallback(
@@ -297,7 +320,9 @@ function MindMapFlow({ initialNodes, initialEdges, onPlanSync, onGenerateCode, l
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           fitView
-          fitViewOptions={{ padding: 0.3 }}
+          fitViewOptions={{ padding: 0.15 }}
+          minZoom={0.1}
+          maxZoom={1.5}
           deleteKeyCode="Delete"
         >
           <Background color="#334155" gap={20} />
@@ -318,6 +343,13 @@ function MindMapFlow({ initialNodes, initialEdges, onPlanSync, onGenerateCode, l
           <button className="mme-btn mme-btn--sync" onClick={handleSync}
             title="Save edits to plan state before generating code">
             Sync Plan
+          </button>
+          <button
+            className="mme-btn mme-btn--fitview"
+            onClick={() => fitView({ padding: 0.15, duration: 400 })}
+            title="Fit entire tree in view"
+          >
+            Fit View
           </button>
           <button
             className="mme-btn mme-btn--code"
@@ -364,8 +396,7 @@ function MindMapEditor({ onPlanReady }) {
     setLoading(true);
     try {
       const { data } = await axios.post("/generate-plan", { prompt: prompt.trim() });
-      _counter = 0;
-      const { nodes, edges } = treeToFlow(data.plan);
+      const { nodes, edges } = treeToFlow(data.plan);  // _counter reset inside treeToFlow now
       setFlow({ nodes, edges });
       if (onPlanReady) onPlanReady(data.plan);
     } catch (err) {
